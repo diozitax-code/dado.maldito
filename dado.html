@@ -1,0 +1,111 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0}</style>
+<title>El dado maldito</title>
+<meta name="claude:search" content="Juego de dados por eliminación para 24 participantes: el árbitro tira un dado y quien saque el mismo número elimina a otro. Juegas contra 23 bots y gana el último en pie.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Árbitro arriba, mesa de 24 dados debajo. Un solo aspecto: tapete nocturno. */
+:root{color-scheme:dark;--bg:#1d1436;--card:#2e2154;--fg:#f6f1ff;--gold:#ffcb3d;--hit:#34d399;--me:#60a5fa;--out:#ef5b6e;--die:#fffaf0;--pip:#21163f}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:12px;display:flex;flex-direction:column;gap:12px;text-align:center}
+h1{font-size:28px;margin:0;color:var(--gold)}
+button{font:inherit;cursor:pointer;color:inherit;border:0}
+#ref{align-self:center;background:var(--gold);color:var(--pip);border-radius:18px;padding:10px 22px;font-weight:700;display:flex;gap:14px;align-items:center}
+#ref:disabled{opacity:.55;cursor:default}
+#msg{margin:0;min-height:3em;font-weight:700}
+#grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.p{background:var(--card);border-radius:12px;padding:8px 2px;display:flex;flex-direction:column;align-items:center;gap:4px;border:3px solid transparent;font-size:12px;min-width:0}
+.p:disabled{cursor:default}
+.p.me{border-color:var(--me)}
+.p.hit{border-color:var(--hit)}
+.p.target{border-color:var(--out);border-style:dashed}
+.p.out{opacity:.28;text-decoration:line-through}
+.die{width:40px;height:40px;background:var(--die);border-radius:9px;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);padding:5px;box-sizing:border-box}
+.die i{width:7px;height:7px;border-radius:50%;place-self:center}
+.die i.on{background:var(--pip)}
+button:focus-visible{outline:3px solid var(--fg)}
+p.help{font-size:14px;line-height:1.5;margin:0}
+</style>
+<main>
+<h1>El dado maldito</h1>
+<button id="ref"><span class="die" id="rd"></span><span id="rl">Tirar dado del árbitro</span></button>
+<p id="msg" aria-live="polite">Toca el dado del árbitro para empezar.</p>
+<div id="grid"></div>
+<p class="help">Si tu dado saca el mismo número que el del árbitro, eliminas a un jugador que no lo tenga. Quienes sacan ese número quedan a salvo en la ronda. Gana el último en pie.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const PIPS={1:[4],2:[2,6],3:[2,4,6],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]};
+const roll=()=>1+Math.floor(Math.random()*6);
+const face=n=>Array.from({length:9},(_,i)=>'<i class="'+(n&&PIPS[n].includes(i)?'on':'')+'"></i>').join('');
+let ps,ref,state,round;
+function reset(){
+  ps=Array.from({length:24},(_,i)=>({id:i,name:i?'Jugador '+(i+1):'Tú',v:0,out:false,hit:false}));
+  ref=0;state='ready';round=0;render();
+}
+const alive=()=>ps.filter(p=>!p.out);
+const targets=()=>alive().filter(p=>!p.hit);
+function say(s){$('msg').textContent=s}
+function render(){
+  $('rd').innerHTML=face(ref);
+  $('ref').disabled=state==='rolling'||state==='pick'||state==='bots';
+  $('rl').textContent=state==='over'?'Jugar otra vez':'Tirar dado del árbitro';
+  $('grid').innerHTML='';
+  for(const p of ps){
+    const b=document.createElement('button'),can=state==='pick'&&!p.out&&!p.hit;
+    b.className='p'+(p.id?'':' me')+(p.hit?' hit':'')+(p.out?' out':'')+(can?' target':'');
+    b.disabled=!can;b.onclick=()=>choose(p);
+    b.innerHTML='<span class="die">'+face(p.v)+'</span><span>'+p.name+'</span>';
+    $('grid').append(b);
+  }
+}
+function spin(tick,done){
+  let n=0;
+  const t=setInterval(()=>{tick();render();if(++n===12){clearInterval(t);done()}},80);
+}
+function play(){
+  if(state==='over'){reset();return}
+  state='rolling';round++;for(const p of ps){p.hit=false;p.v=0}
+  say('El árbitro está girando su dado...');
+  spin(()=>ref=roll(),()=>{
+    say('El árbitro sacó un '+ref+'. Ahora giran los jugadores.');render();
+    setTimeout(()=>spin(()=>{for(const p of alive())p.v=roll()},resolve),1200);
+  });
+}
+function resolve(){
+  for(const p of alive())p.hit=p.v===ref;
+  const hits=alive().filter(p=>p.hit);
+  if(!hits.length||!targets().length){
+    state='ready';say('Salió '+ref+'. '+(hits.length?'Todos quedan a salvo.':'Nadie lo sacó.'));render();return;
+  }
+  turns(hits,[]);
+}
+let queue=[],log=[];
+function turns(q,l){queue=q;log=l;nextTurn()}
+function nextTurn(){
+  if(!queue.length||!targets().length){end(log);return}
+  const a=queue.shift();
+  if(!a.id){state='pick';say('¡Sacaste '+ref+'! Da clic al jugador que quieres echar.');render();return}
+  state='bots';say(a.name+' sacó '+ref+' y está eligiendo...');render();
+  setTimeout(()=>{
+    const free=targets(),v=free[Math.floor(Math.random()*free.length)];
+    kick(a,v);
+  },900);
+}
+function kick(a,v){
+  v.out=true;
+  const line=(a.id?a.name+' echó ':'Echaste ')+(v.id?'al '+v.name:'a tu jugador')+'.';
+  log.push(line);state='bots';say(line);render();setTimeout(nextTurn,800);
+}
+function choose(p){kick(ps[0],p)}
+function end(log){
+  const left=alive();
+  if(left.length===1){state='over';say(left[0].id?'Gana el '+left[0].name+'.':'¡Ganaste! Eres el último en pie.')}
+  else{state='ready';say('Salió '+ref+'. Echados en esta ronda: '+log.length+'. Quedan '+left.length+'.'+(ps[0].out?' Estás fuera, puedes seguir mirando.':''))}
+  render();
+}
+$('ref').onclick=play;
+reset();
+</script>
